@@ -144,6 +144,21 @@ def composite_cover(bg_path: Path, out_path: Path, title: str, subtitle: str = "
     return out_path
 
 
+def _free_comfy_vram(comfy_url: str) -> None:
+    """Release cached Flux weights from GPU VRAM after generation so shared GPU jobs stay unblocked."""
+    try:
+        req = urllib.request.Request(
+            f"{comfy_url.rstrip('/')}/free",
+            data=json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate a 900x383 WeChat cover via ComfyUI Flux + PIL typography.")
     parser.add_argument("--title", required=True, help="Main Chinese/English title")
@@ -158,7 +173,10 @@ def main() -> None:
     with open(LOCK_PATH, "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         wf = build_flux_workflow(args.prompt, prefix=f"cover_{int(time.time())}", seed=args.seed)
-        raw_bg = _queue_and_wait(wf, COMFY_URL)
+        try:
+            raw_bg = _queue_and_wait(wf, COMFY_URL)
+        finally:
+            _free_comfy_vram(COMFY_URL)
 
     composite_cover(raw_bg, args.out, title=args.title, subtitle=args.subtitle, badge=args.badge)
     print(f"Generated cover: {args.out}")
