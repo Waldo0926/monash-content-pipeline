@@ -1,0 +1,12 @@
+[
+  {
+    "url": "https://example.edu/tuition-fees",
+    "title": "Tuition Fees",
+    "text": "Undergraduate CS tuition is RM 48,000 per year."
+  },
+  {
+    "url": "https://example.edu/census-dates",
+    "title": "Census Dates",
+    "text": "Semester 1 census date is 31 March."
+  }
+]

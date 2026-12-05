@@ -1,0 +1,7 @@
+services:
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    container_name: handbook-gotenberg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:3000"
