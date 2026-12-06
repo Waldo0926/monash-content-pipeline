@@ -1,14 +1,33 @@
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from pipeline.build_handbook_pdf import render_handbook_html
-from pipeline.change_detector import diff_snapshots
+from pipeline import generate_cover
+from pipeline.build_handbook_pdf import convert_via_gotenberg, md_to_basic_html, render_handbook_html
+from pipeline.change_detector import content_digest, diff_snapshots
 from pipeline.generate_cover import DEFAULT_BADGE, build_flux_workflow, composite_cover
-from pipeline.summarize_local import validate_grounded_brief
+from pipeline.run_pipeline import run_pipeline
+from pipeline.summarize_local import build_prompt, summarize_change, validate_grounded_brief
 
 HAS_PILLOW = importlib.util.find_spec("PIL") is not None
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class _FakeHttpResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_FakeHttpResponse":
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
 
 
 class TestContentPipeline(unittest.TestCase):
@@ -26,18 +45,95 @@ class TestContentPipeline(unittest.TestCase):
         self.assertEqual(diff["summary"], {"added": 1, "removed": 0, "modified": 1})
         self.assertEqual(diff["modified"][0]["url"], "https://example.edu/a")
 
+    def test_change_detector_tracks_removed_pages_and_title_edits(self) -> None:
+        prev = [
+            {"url": "https://example.edu/keep", "title": "Old Title", "text": "Same body"},
+            {"url": "https://example.edu/gone", "title": "Retired", "text": "Old page"},
+        ]
+        curr = [
+            {"url": "https://example.edu/keep", "title": "New Title", "text": "Same body"},
+        ]
+        diff = diff_snapshots(prev, curr)
+        self.assertEqual(diff["summary"], {"added": 0, "removed": 1, "modified": 1})
+        self.assertEqual(diff["removed"][0]["url"], "https://example.edu/gone")
+        self.assertNotEqual(content_digest(prev[0]), content_digest(curr[0]))
+
     def test_grounded_brief_requires_exact_url(self) -> None:
         self.assertTrue(validate_grounded_brief("学费上涨至 RM 50,880\nhttps://example.edu/a", "https://example.edu/a"))
         self.assertFalse(validate_grounded_brief("学费上涨至 RM 50,880", "https://example.edu/a"))
 
-    def test_handbook_html_renderer(self) -> None:
+    def test_build_prompt_and_summarize_change_appends_missing_url(self) -> None:
+        change = {
+            "url": "https://example.edu/tuition",
+            "title": "Tuition",
+            "prev_text": "RM 48,000",
+            "curr_text": "RM 50,880",
+        }
+        prompt = build_prompt(change)
+        self.assertIn("https://example.edu/tuition", prompt)
+        self.assertIn("RM 50,880", prompt)
+
+        llm_reply = json.dumps(
+            {"choices": [{"message": {"content": "1. 学费调整为 RM 50,880。"}}]}
+        ).encode("utf-8")
+        with mock.patch("urllib.request.urlopen", return_value=_FakeHttpResponse(llm_reply)):
+            brief = summarize_change(change, "http://127.0.0.1:11435/v1", "qwen3:14b")
+
+        self.assertIn("RM 50,880", brief)
+        self.assertIn("https://example.edu/tuition", brief)
+
+    def test_summarize_change_preserves_existing_source_url(self) -> None:
+        change = {
+            "url": "https://example.edu/dates",
+            "title": "Dates",
+            "prev_text": "31 March",
+            "curr_text": "1 April",
+        }
+        llm_reply = json.dumps(
+            {"choices": [{"message": {"content": "日期改为 1 April\n官方出处：https://example.edu/dates"}}]}
+        ).encode("utf-8")
+        with mock.patch("urllib.request.urlopen", return_value=_FakeHttpResponse(llm_reply)):
+            brief = summarize_change(change, "http://127.0.0.1:11435/v1", "qwen3:14b")
+
+        self.assertEqual(brief.count("https://example.edu/dates"), 1)
+
+    def test_handbook_html_renderer_and_escaping(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
-            (d / "01_intro.md").write_text("# Intro\n\n- Check `WES` early.\n", encoding="utf-8")
+            (d / "01_intro.md").write_text(
+                "# Intro <script>\n\n- Check `WES` early.\n\nPlain <tag> paragraph.\n",
+                encoding="utf-8",
+            )
             doc = render_handbook_html(d, title="Test Handbook")
             self.assertIn("Test Handbook", doc)
             self.assertIn("<code>WES</code>", doc)
-            self.assertIn("1. Intro", doc)
+            self.assertIn("1. Intro &lt;script&gt;", doc)
+            self.assertNotIn("<script>", doc)
+            self.assertIn("&lt;tag&gt;", doc)
+
+        self.assertEqual(md_to_basic_html("## Sub\n### Leaf\n- item"), "<h2>Sub</h2>\n<h3>Leaf</h3>\n<ul>\n<li>item</li>\n</ul>")
+
+    def test_handbook_renderer_raises_on_empty_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(FileNotFoundError):
+                render_handbook_html(Path(td))
+
+    def test_convert_via_gotenberg_posts_multipart_and_writes_pdf(self) -> None:
+        captured = {}
+
+        def fake_urlopen(req, timeout=120):
+            captured["url"] = req.full_url
+            captured["body"] = req.data
+            return _FakeHttpResponse(b"%PDF-1.4 fake")
+
+        with tempfile.TemporaryDirectory() as td:
+            pdf_out = Path(td) / "out" / "handbook.pdf"
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                convert_via_gotenberg("<html>hi</html>", "http://127.0.0.1:3000/", pdf_out)
+
+            self.assertEqual(captured["url"], "http://127.0.0.1:3000/forms/chromium/convert/html")
+            self.assertIn(b"<html>hi</html>", captured["body"])
+            self.assertEqual(pdf_out.read_bytes(), b"%PDF-1.4 fake")
 
     def test_build_flux_workflow_structure(self) -> None:
         wf = build_flux_workflow(
@@ -55,6 +151,62 @@ class TestContentPipeline(unittest.TestCase):
         self.assertEqual(wf["5"]["inputs"]["steps"], 4)
         self.assertEqual(wf["7"]["inputs"]["filename_prefix"], "cover_test")
         self.assertEqual(DEFAULT_BADGE, "Campus Guide")
+
+    def test_comfy_queue_and_free_vram(self) -> None:
+        responses = [
+            _FakeHttpResponse(json.dumps({"prompt_id": "job-1"}).encode("utf-8")),
+            _FakeHttpResponse(
+                json.dumps(
+                    {
+                        "job-1": {
+                            "outputs": {
+                                "7": {"images": [{"subfolder": "covers", "filename": "bg.png"}]}
+                            }
+                        }
+                    }
+                ).encode("utf-8")
+            ),
+        ]
+        with (
+            mock.patch.object(generate_cover, "COMFY_OUT", Path("/tmp/comfy-out")),
+            mock.patch("urllib.request.urlopen", side_effect=responses),
+        ):
+            img_path = generate_cover._queue_and_wait({"1": {}}, "http://127.0.0.1:8188")
+        self.assertEqual(img_path, Path("/tmp/comfy-out/covers/bg.png"))
+
+        captured = {}
+
+        def fake_free(req, timeout=10):
+            captured["url"] = req.full_url
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeHttpResponse(b"{}")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_free):
+            generate_cover._free_comfy_vram("http://127.0.0.1:8188/")
+        self.assertEqual(captured["url"], "http://127.0.0.1:8188/free")
+        self.assertEqual(captured["payload"], {"unload_models": True, "free_memory": True})
+
+    def test_run_pipeline_end_to_end_on_examples(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "out"
+            manifest = run_pipeline(
+                prev_snapshot=ROOT / "examples" / "snapshot_prev.json",
+                curr_snapshot=ROOT / "examples" / "snapshot_curr.json",
+                articles_dir=ROOT / "examples" / "articles",
+                out_dir=out_dir,
+                title="Example Handbook",
+            )
+            self.assertEqual(manifest["summary"], {"added": 0, "removed": 0, "modified": 1})
+            self.assertEqual(manifest["brief_mode"], "offline")
+            self.assertTrue((out_dir / "diff.json").exists())
+            self.assertTrue((out_dir / "review_brief.md").exists())
+            self.assertTrue((out_dir / "handbook.html").exists())
+            self.assertTrue((out_dir / "manifest.json").exists())
+
+            brief_text = (out_dir / "review_brief.md").read_text(encoding="utf-8")
+            self.assertIn("https://example.edu/tuition-fees", brief_text)
+            html_text = (out_dir / "handbook.html").read_text(encoding="utf-8")
+            self.assertIn("Example Handbook", html_text)
 
     @unittest.skipUnless(HAS_PILLOW, "Pillow is not installed")
     def test_composite_cover_outputs_900x383_rgb(self) -> None:
