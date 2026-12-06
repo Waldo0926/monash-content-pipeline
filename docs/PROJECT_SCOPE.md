@@ -9,7 +9,8 @@
 ## 2. In Scope
 - Normalized content hashing and field-level diff engine (`pipeline/change_detector.py`).
 - Source-grounded local LLM summarization CLI (`pipeline/summarize_local.py`) with strict URL provenance checks.
-- Markdown-to-HTML-to-PDF handbook builder (`pipeline/build_handbook_pdf.py` + `pipeline/templates/handbook.html`).
+- Markdown-to-HTML-to-PDF handbook builder (`pipeline/build_handbook_pdf.py`).
+- ComfyUI Flux + Pillow 900x383 article cover generator (`pipeline/generate_cover.py`).
 - Gotenberg Docker Compose template (`deploy/docker-compose.yml`).
 - Automated tests using synthetic fixtures (`tests/test_pipeline.py`).
 
