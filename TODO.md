@@ -8,6 +8,6 @@
 - [x] Add automated unit tests and GitHub Actions CI
 
 ## Next
-- [ ] Add ComfyUI Flux workflow template for consistent article cover generation (`pipeline/generate_cover.py`)
+- [x] Add ComfyUI Flux workflow template for consistent article cover generation (`pipeline/generate_cover.py`)
 - [ ] Add webhook notifier to deliver change briefs to owner review queue (WeChat / n8n)
 - [ ] Add schema-version consistency checker between primary store and mainland read-only mirror

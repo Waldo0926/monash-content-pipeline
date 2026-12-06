@@ -10,6 +10,7 @@
 - 归一化哈希与变更检测引擎（`pipeline/change_detector.py`）。
 - 带原文出处校验的本地大模型摘要工具（`pipeline/summarize_local.py`）。
 - Markdown → 打印级 HTML → Gotenberg PDF 构建器（`pipeline/build_handbook_pdf.py`）。
+- ComfyUI Flux + Pillow 900x383 封面图生成器（`pipeline/generate_cover.py`）。
 - Gotenberg Docker Compose 编排模板（`deploy/docker-compose.yml`）。
 - 基于合成数据的自动化单元测试与 GitHub Actions CI。
 

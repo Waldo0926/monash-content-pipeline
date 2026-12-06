@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 import json
 import os
 import time
@@ -17,6 +20,8 @@ COMFY_URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
 COMFY_OUT = Path(os.environ.get("COMFY_OUT", "/opt/comfyui/data/output"))
 LOCK_PATH = Path(os.environ.get("GPU_LOCK_PATH", "/tmp/gpu_render.lock"))
 CKPT_NAME = os.environ.get("COMFY_FLUX_CKPT", "flux1-schnell-fp8.safetensors")
+
+DEFAULT_BADGE = "Campus Guide"
 
 DEFAULT_BG_PROMPT = (
     "minimalist modern university architecture and sunlit glass atrium in warm editorial lighting, "
@@ -95,7 +100,7 @@ def _load_font(size: int):
     return ImageFont.load_default()
 
 
-def composite_cover(bg_path: Path, out_path: Path, title: str, subtitle: str = "", badge: str = "马莫百科 · MUMGuide") -> Path:
+def composite_cover(bg_path: Path, out_path: Path, title: str, subtitle: str = "", badge: str = DEFAULT_BADGE) -> Path:
     from PIL import Image, ImageDraw
 
     target_w, target_h = 900, 383
@@ -128,8 +133,17 @@ def composite_cover(bg_path: Path, out_path: Path, title: str, subtitle: str = "
 
     # Brand pill badge
     if badge:
-        draw.rounded_rectangle([(56, 48), (56 + len(badge) * 16 + 44, 88)], radius=20, fill=(0, 109, 174, 235))
-        draw.text((76, 55), badge, font=f_badge, fill=(255, 255, 255, 255))
+        bbox = draw.textbbox((0, 0), badge, font=f_badge)
+        text_w = bbox[2] - bbox[0]
+        text_h = bbox[3] - bbox[1]
+        pad_x, pad_y = 20, 8
+        pill_x0, pill_y0 = 56, 48
+        pill_x1 = pill_x0 + text_w + pad_x * 2
+        pill_y1 = max(88, pill_y0 + text_h + pad_y * 2)
+        draw.rounded_rectangle([(pill_x0, pill_y0), (pill_x1, pill_y1)], radius=20, fill=(0, 109, 174, 235))
+        text_x = pill_x0 + pad_x - bbox[0]
+        text_y = pill_y0 + (pill_y1 - pill_y0 - text_h) // 2 - bbox[1]
+        draw.text((text_x, text_y), badge, font=f_badge, fill=(255, 255, 255, 255))
 
     # Title & subtitle
     draw.text((56, 128), title, font=f_title, fill=(255, 255, 255, 255))
@@ -163,7 +177,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate a 900x383 WeChat cover via ComfyUI Flux + PIL typography.")
     parser.add_argument("--title", required=True, help="Main Chinese/English title")
     parser.add_argument("--subtitle", default="", help="Secondary subtitle line")
-    parser.add_argument("--badge", default="马莫百科 · MUMGuide")
+    parser.add_argument("--badge", default=DEFAULT_BADGE)
     parser.add_argument("--prompt", default=DEFAULT_BG_PROMPT)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", required=True, type=Path)
@@ -171,7 +185,8 @@ def main() -> None:
 
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK_PATH, "w") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(lf, fcntl.LOCK_EX)
         wf = build_flux_workflow(args.prompt, prefix=f"cover_{int(time.time())}", seed=args.seed)
         try:
             raw_bg = _queue_and_wait(wf, COMFY_URL)
