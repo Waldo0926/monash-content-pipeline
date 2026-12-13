@@ -9,6 +9,7 @@ from typing import Any
 
 from pipeline.build_handbook_pdf import convert_via_gotenberg, render_handbook_html
 from pipeline.change_detector import diff_snapshots
+from pipeline.proposals import ProposalError, ProposalStore, slug_for_url
 from pipeline.summarize_local import summarize_change
 
 
@@ -47,6 +48,7 @@ def run_pipeline(
     llm_base_url: str = "",
     llm_model: str = "qwen3:14b",
     gotenberg_url: str = "",
+    proposals_dir: Path | None = None,
 ) -> dict[str, Any]:
     prev_pages = json.loads(prev_snapshot.read_text(encoding="utf-8"))
     curr_pages = json.loads(curr_snapshot.read_text(encoding="utf-8"))
@@ -57,16 +59,45 @@ def run_pipeline(
     diff_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     brief_path = out_dir / "review_brief.md"
+    briefs_by_url: dict[str, str] = {}
     if llm_base_url:
         sections = ["# Page Change Review Brief\n"]
         for item in report.get("modified", []):
             brief = summarize_change(item, llm_base_url, llm_model)
+            briefs_by_url[item["url"]] = brief
             sections.append(f"## {item.get('title') or item['url']}\n\n{brief}\n")
         brief_path.write_text("\n".join(sections), encoding="utf-8")
         brief_mode = "llm"
     else:
         brief_path.write_text(build_offline_brief(report), encoding="utf-8")
         brief_mode = "offline"
+
+    queued_summary: dict[str, list[str]] | None = None
+    if proposals_dir is not None:
+        store = ProposalStore(proposals_dir)
+        created: list[str] = []
+        skipped: list[str] = []
+        for item in report.get("modified", []):
+            url = item["url"]
+            title_line = item.get("title") or url
+            body = briefs_by_url.get(url) or (
+                f"- Source: {url}\n- Before: {item.get('prev_text', '')[:300]}\n- After: {item.get('curr_text', '')[:300]}"
+            )
+            proposed_md = f"# {title_line}\n\n{body.strip()}\n\n官方出处：{url}\n"
+            try:
+                rec = store.create_proposal(
+                    articles_dir=articles_dir,
+                    target_file=slug_for_url(url),
+                    source_url=url,
+                    proposed_markdown=proposed_md,
+                    reason=f"Modified upstream page: {title_line}",
+                    prev_excerpt=item.get("prev_text", ""),
+                    curr_excerpt=item.get("curr_text", ""),
+                )
+                created.append(rec["id"])
+            except ProposalError as exc:
+                skipped.append(str(exc))
+        queued_summary = {"created": created, "skipped": skipped}
 
     html_doc = render_handbook_html(articles_dir, title=title)
     html_path = out_dir / "handbook.html"
@@ -86,6 +117,7 @@ def run_pipeline(
             "handbook_html": str(html_path),
             "handbook_pdf": str(pdf_path) if pdf_path else None,
         },
+        "proposals": queued_summary,
     }
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -104,6 +136,7 @@ def main() -> None:
     parser.add_argument("--llm-base-url", default="", help="Optional OpenAI-compatible base URL for LLM briefs")
     parser.add_argument("--llm-model", default="qwen3:14b")
     parser.add_argument("--gotenberg-url", default="", help="Optional Gotenberg URL to convert HTML to PDF")
+    parser.add_argument("--proposals-dir", type=Path, help="Optional state directory to queue pending review proposals")
     args = parser.parse_args()
 
     manifest = run_pipeline(
@@ -115,6 +148,7 @@ def main() -> None:
         llm_base_url=args.llm_base_url,
         llm_model=args.llm_model,
         gotenberg_url=args.gotenberg_url,
+        proposals_dir=args.proposals_dir,
     )
     print(json.dumps(manifest["summary"], ensure_ascii=False))
 

@@ -9,5 +9,6 @@
 
 ## Next
 - [x] Add ComfyUI Flux workflow template for consistent article cover generation (`pipeline/generate_cover.py`)
+- [x] Add guarded pending proposal queue with pre-apply filesystem snapshots and rollback (`pipeline/proposals.py`, `run_pipeline.py --proposals-dir`)
 - [ ] Add webhook notifier to deliver change briefs to owner review queue (WeChat / n8n)
 - [ ] Add schema-version consistency checker between primary store and mainland read-only mirror

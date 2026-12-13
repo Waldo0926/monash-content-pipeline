@@ -21,7 +21,8 @@ Implemented today:
 - **Local LLM change brief (`pipeline/summarize_local.py`)**: Calls an OpenAI-compatible local endpoint to draft up to 3 Chinese bullet points per modified page and guarantees the exact official URL appears in the output.
 - **Handbook HTML/PDF builder (`pipeline/build_handbook_pdf.py`)**: Renders a directory of Markdown chapters into a standalone A4 HTML file with a cover and table of contents, and optionally posts it to Gotenberg (`deploy/docker-compose.yml`) to produce a PDF.
 - **WeChat cover generator (`pipeline/generate_cover.py`)**: Requests a text-free background from local ComfyUI Flux (with `flock` locking and `POST /free` VRAM release in a `finally` block), then composites crisp Chinese/English text onto a 900x383 JPEG using Pillow.
-- **End-to-end runner (`pipeline/run_pipeline.py`)**: Runs snapshot diff, offline or LLM review brief generation, and handbook HTML/PDF rendering in one command and writes `manifest.json`.
+- **End-to-end runner (`pipeline/run_pipeline.py`)**: Runs snapshot diff, offline or LLM review brief generation, and handbook HTML/PDF rendering in one command and writes `manifest.json` (and optionally queues pending Markdown updates via `--proposals-dir`).
+- **Guarded proposal queue & snapshots (`pipeline/proposals.py`)**: Validates source URL grounding, blocks path traversal and duplicate normalized content or duplicate pending proposals, takes a pre-apply snapshot before writing approved `.md` files atomically, and supports `rollback` restoration.
 
 Still planned (see [TODO.md](TODO.md)):
 
@@ -57,6 +58,15 @@ python3 pipeline/generate_cover.py \
   --subtitle "Key dates and enrollment steps" \
   --badge "Campus Guide" \
   --out ./out/cover.jpg
+
+# 5. Queue pending proposals from pipeline and inspect/approve/rollback
+python3 -m pipeline.run_pipeline \
+  --prev examples/snapshot_prev.json \
+  --curr examples/snapshot_curr.json \
+  --articles-dir examples/articles \
+  --out-dir ./out \
+  --proposals-dir ./state
+python3 -m pipeline.proposals --state-dir ./state list --status pending
 ```
 
 ## Documentation

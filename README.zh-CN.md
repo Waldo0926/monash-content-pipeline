@@ -21,7 +21,8 @@
 - **本地大模型带出处摘要（`pipeline/summarize_local.py`）**：调用本地OpenAI兼容接口为每个变动页面生成最多3条中文要点，并校验输出中包含原始官方链接（缺失时自动补全）。
 - **手册HTML/PDF渲染（`pipeline/build_handbook_pdf.py`）**：将Markdown目录渲染为带封面与目录的A4 HTML文件，配置Gotenberg（`deploy/docker-compose.yml`）后可直接导出PDF。
 - **公众号封面图生成（`pipeline/generate_cover.py`）**：通过`flock`加锁调用本地ComfyUI Flux生成无文字底图，在`finally`中调用`POST /free`释放显存，再用Pillow叠加中英文标题与标签输出900x383 JPEG。
-- **一键串联入口（`pipeline/run_pipeline.py`）**：将快照diff、离线或LLM审核简报、手册HTML/PDF渲染串成一条命令，并输出`manifest.json`。
+- **一键串联入口（`pipeline/run_pipeline.py`）**：将快照diff、离线或LLM审核简报、手册HTML/PDF渲染串成一条命令，输出`manifest.json`（传入`--proposals-dir`时自动写入待审更新提案）。
+- **人工审核提案与快照回滚（`pipeline/proposals.py`）**：写前校验来源链接与目标路径边界并拦截重复内容/重复提案；确认`approve`前先创建快照再原子写入`.md`文件，支持随时`rollback`恢复。
 
 待完成（见[TODO.zh-CN.md](TODO.zh-CN.md)）：
 
@@ -57,6 +58,15 @@ python3 pipeline/generate_cover.py \
   --subtitle "关键日期与选课准备" \
   --badge "Campus Guide" \
   --out ./out/cover.jpg
+
+# 5. 将变更简报写为待审核提案并查看/审批/回滚
+python3 -m pipeline.run_pipeline \
+  --prev examples/snapshot_prev.json \
+  --curr examples/snapshot_curr.json \
+  --articles-dir examples/articles \
+  --out-dir ./out \
+  --proposals-dir ./state
+python3 -m pipeline.proposals --state-dir ./state list --status pending
 ```
 
 ## 文档索引

@@ -9,6 +9,7 @@ from pipeline import generate_cover
 from pipeline.build_handbook_pdf import convert_via_gotenberg, md_to_basic_html, render_handbook_html
 from pipeline.change_detector import content_digest, diff_snapshots
 from pipeline.generate_cover import DEFAULT_BADGE, build_flux_workflow, composite_cover
+from pipeline.proposals import ProposalError, ProposalStore, safe_article_path
 from pipeline.run_pipeline import run_pipeline
 from pipeline.summarize_local import build_prompt, summarize_change, validate_grounded_brief
 
@@ -230,6 +231,98 @@ class TestContentPipeline(unittest.TestCase):
             with Image.open(out_path) as rendered:
                 self.assertEqual(rendered.size, (900, 383))
                 self.assertEqual(rendered.mode, "RGB")
+
+    def test_proposal_guards_apply_snapshot_and_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            articles = root / "articles"
+            state = root / "state"
+            articles.mkdir()
+            (articles / "01_existing.md").write_text("# Fees\n\nOld text\nhttps://example.edu/fees\n", encoding="utf-8")
+
+            store = ProposalStore(state)
+            with self.assertRaises(ProposalError):
+                safe_article_path(articles, "../escape.md")
+            with self.assertRaises(ProposalError):
+                store.create_proposal(articles, "updates/fees.md", "https://example.edu/fees", "# No URL", "Missing link")
+            with self.assertRaises(ProposalError):
+                store.create_proposal(
+                    articles,
+                    "01_existing.md",
+                    "https://example.edu/fees",
+                    "# Fees\n\nOld text\nhttps://example.edu/fees\n",
+                    "No-op content",
+                )
+
+            prop = store.create_proposal(
+                articles,
+                "01_existing.md",
+                "https://example.edu/fees",
+                "# Fees\n\nUpdated text\n\nhttps://example.edu/fees\n",
+                "Tuition changed",
+            )
+            with self.assertRaises(ProposalError):
+                store.create_proposal(
+                    articles,
+                    "01_existing.md",
+                    "https://example.edu/fees",
+                    "# Fees\n\nUpdated text\n\nhttps://example.edu/fees\n",
+                    "Duplicate pending",
+                )
+
+            added = store.create_proposal(
+                articles,
+                "updates/new_note.md",
+                "https://example.edu/new",
+                "# Note\n\nDetails\n\nhttps://example.edu/new\n",
+                "New page",
+            )
+
+            approved1 = store.approve_proposal(prop["id"], articles)
+            self.assertEqual(approved1["status"], "approved")
+            self.assertIn("Updated text", (articles / "01_existing.md").read_text(encoding="utf-8"))
+
+            store.approve_proposal(added["id"], articles)
+            self.assertTrue((articles / "updates" / "new_note.md").exists())
+            self.assertEqual(len(store.list_snapshots()), 2)
+
+            rb = store.rollback_snapshot(approved1["snapshot_id"], articles)
+            self.assertEqual(rb["restored"], 1)
+            self.assertEqual(rb["removed"], 1)
+            self.assertIn("Old text", (articles / "01_existing.md").read_text(encoding="utf-8"))
+            self.assertFalse((articles / "updates" / "new_note.md").exists())
+
+            prop3 = store.create_proposal(
+                articles,
+                "updates/rejected.md",
+                "https://example.edu/r",
+                "# R\n\nhttps://example.edu/r\n",
+                "Check reject",
+            )
+            rejected = store.reject_proposal(prop3["id"], "Not needed")
+            self.assertEqual(rejected["status"], "rejected")
+
+    def test_run_pipeline_queues_pending_proposals_without_mutating_articles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            articles = root / "articles"
+            articles.mkdir()
+            (articles / "01_welcome.md").write_text("# Welcome\n\nOriginal\n", encoding="utf-8")
+            proposals = root / "state"
+            out_dir = root / "out"
+
+            manifest = run_pipeline(
+                prev_snapshot=ROOT / "examples" / "snapshot_prev.json",
+                curr_snapshot=ROOT / "examples" / "snapshot_curr.json",
+                articles_dir=articles,
+                out_dir=out_dir,
+                proposals_dir=proposals,
+            )
+            self.assertEqual(len(manifest["proposals"]["created"]), 1)
+            self.assertFalse((articles / "updates").exists())
+            pending = ProposalStore(proposals).list_proposals(status="pending")
+            self.assertEqual(len(pending), 1)
+            self.assertEqual(pending[0]["source_url"], "https://example.edu/tuition-fees")
 
 
 if __name__ == "__main__":
