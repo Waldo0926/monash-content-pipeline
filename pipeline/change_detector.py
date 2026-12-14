@@ -16,10 +16,15 @@ def normalize_text(text: str) -> str:
 
 
 def content_digest(page: dict[str, Any]) -> str:
+    source_hash = (page.get("source_hash") or "").strip()
+    if source_hash:
+        return source_hash
+    original_text = page.get("original_text")
+    body = original_text if original_text is not None else page.get("text", "")
     canonical = json.dumps(
         {
             "title": normalize_text(page.get("title", "")),
-            "text": normalize_text(page.get("text", "")),
+            "text": normalize_text(body),
         },
         ensure_ascii=False,
         sort_keys=True,
