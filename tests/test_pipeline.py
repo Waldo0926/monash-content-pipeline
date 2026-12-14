@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,8 +11,9 @@ from pipeline.build_handbook_pdf import convert_via_gotenberg, md_to_basic_html,
 from pipeline.change_detector import content_digest, diff_snapshots
 from pipeline.generate_cover import DEFAULT_BADGE, build_flux_workflow, composite_cover
 from pipeline.proposals import ProposalError, ProposalStore, safe_article_path
+from pipeline.qa_proposals import build_qa_proposal_payload, find_matching_qa
 from pipeline.run_pipeline import run_pipeline
-from pipeline.summarize_local import build_prompt, summarize_change, validate_grounded_brief
+from pipeline.summarize_local import build_prompt, strip_markdown, summarize_change, validate_grounded_brief
 
 HAS_PILLOW = importlib.util.find_spec("PIL") is not None
 ROOT = Path(__file__).resolve().parents[1]
@@ -323,6 +325,76 @@ class TestContentPipeline(unittest.TestCase):
             pending = ProposalStore(proposals).list_proposals(status="pending")
             self.assertEqual(len(pending), 1)
             self.assertEqual(pending[0]["source_url"], "https://example.edu/tuition-fees")
+
+    def test_source_hash_and_original_text_prevent_translation_false_diffs(self) -> None:
+        prev = [
+            {
+                "url": "https://example.edu/fees",
+                "title": "Fees",
+                "text": "学费 RM 1,000",
+                "original_text": "Fee is RM 1,000",
+            },
+            {
+                "url": "https://example.edu/visa",
+                "title": "Visa",
+                "text": "签证说明 v1",
+                "source_hash": "hash-abc",
+            },
+        ]
+        curr = [
+            {
+                "url": "https://example.edu/fees",
+                "title": "Fees",
+                "text": "学费估算 RM 1,000（译文润色）",
+                "original_text": "Fee is   RM 1,000",
+            },
+            {
+                "url": "https://example.edu/visa",
+                "title": "Visa",
+                "text": "签证说明 v2（译文重跑）",
+                "source_hash": "hash-abc",
+            },
+        ]
+        report = diff_snapshots(prev, curr)
+        self.assertEqual(report["summary"], {"added": 0, "removed": 0, "modified": 0})
+        self.assertEqual(content_digest({"title": "A", "text": "B"}), content_digest({"title": "A", "text": "B\n"}))
+
+    def test_strip_markdown_and_qa_proposals_from_sqlite(self) -> None:
+        cleaned = strip_markdown("### 标题\n* **关键点**：`code` 更新")
+        self.assertEqual(cleaned, "标题\n· 关键点：code 更新")
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kb.sqlite"
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE qa (id INTEGER PRIMARY KEY, answer TEXT, url TEXT, source TEXT)")
+            conn.execute("CREATE TABLE qa_phrase (id INTEGER PRIMARY KEY, qa_id INTEGER, text TEXT)")
+            conn.execute(
+                "INSERT INTO qa VALUES (1, '旧答案：见 https://example.edu/fees', 'https://example.edu/fees', 'owner')"
+            )
+            conn.execute(
+                "INSERT INTO qa VALUES (2, '自动答案', 'https://example.edu/fees', 'auto_ai')"
+            )
+            conn.execute("INSERT INTO qa_phrase VALUES (1, 1, '学费多少')")
+            conn.commit()
+            conn.close()
+
+            matches = find_matching_qa(db_path, ["https://example.edu/fees#section"])
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0]["qa_id"], 1)
+            self.assertEqual(matches[0]["phrases"], ["学费多少"])
+
+            payload = build_qa_proposal_payload(
+                matches[0],
+                {
+                    "url": "https://example.edu/fees",
+                    "title": "Fees",
+                    "prev_text": "RM 1,000",
+                    "curr_text": "RM 1,200",
+                },
+            )
+            self.assertEqual(payload["qa_id"], 1)
+            self.assertEqual(payload["url"], "https://example.edu/fees")
+            self.assertIn("RM 1,200", payload["answer"])
 
 
 if __name__ == "__main__":

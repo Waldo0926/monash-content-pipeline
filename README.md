@@ -17,8 +17,9 @@ This repository extracts the content helper scripts used around Monash student g
 
 Implemented today:
 
-- **Snapshot diff (`pipeline/change_detector.py`)**: Normalizes whitespace before hashing title and body with SHA-256 so formatting churn does not create noisy diffs.
-- **Local LLM change brief (`pipeline/summarize_local.py`)**: Calls an OpenAI-compatible local endpoint to draft up to 3 Chinese bullet points per modified page and guarantees the exact official URL appears in the output.
+- **Snapshot diff (`pipeline/change_detector.py`)**: Prefers upstream original-language hashes or text (`source_hash` / `original_text`) when present, and falls back to whitespace-normalized SHA-256 over title and body so translation reruns and formatting churn do not trigger false diffs.
+- **Local LLM change brief (`pipeline/summarize_local.py`)**: Calls an OpenAI-compatible local endpoint to draft up to 3 plain-text Chinese bullet points (`strip_markdown`, default `max_tokens=1200`, `[:2000]` excerpts) per modified page and guarantees the exact official URL appears in the output.
+- **Q&A impact matcher (`pipeline/qa_proposals.py`)**: Matches changed official URLs against owner-curated SQLite Q&A rows (`source='owner'`) and builds `{qa_id, reason, answer, url}` JSON payloads for downstream review queues.
 - **Handbook HTML/PDF builder (`pipeline/build_handbook_pdf.py`)**: Renders a directory of Markdown chapters into a standalone A4 HTML file with a cover and table of contents, and optionally posts it to Gotenberg (`deploy/docker-compose.yml`) to produce a PDF.
 - **WeChat cover generator (`pipeline/generate_cover.py`)**: Requests a text-free background from local ComfyUI Flux (with `flock` locking and `POST /free` VRAM release in a `finally` block), then composites crisp Chinese/English text onto a 900x383 JPEG using Pillow.
 - **End-to-end runner (`pipeline/run_pipeline.py`)**: Runs snapshot diff, offline or LLM review brief generation, and handbook HTML/PDF rendering in one command and writes `manifest.json` (and optionally queues pending Markdown updates via `--proposals-dir`).

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-15
+
+- Updated `pipeline/change_detector.py` (`content_digest`) to prefer `source_hash` / `original_text` over translated body text so upstream translation reruns do not trigger false alerts.
+- Updated `pipeline/summarize_local.py` (`strip_markdown`, default `max_tokens=1200`, `[:2000]` excerpts) for untruncated plain-text summaries.
+- Added `pipeline/qa_proposals.py` (`find_matching_qa`, `build_qa_proposal_payload`) to match changed official URLs against owner-curated Q&A rows in SQLite and stage reviewable JSON proposals.
+- 升级`pipeline/change_detector.py`优先比对英文原文哈希或原文字段避免翻译重跑误报；升级`pipeline/summarize_local.py`清洗Markdown语法并将默认生成上限提高至1200 tokens（前2000字窗口）；新增`pipeline/qa_proposals.py`支持按变更URL关联SQLite手工问答并生成待审核提案JSON。
+
 ## 2026-12-13
 
 - Added `pipeline/proposals.py` (`ProposalStore`, `safe_article_path`) with deterministic pre-write guards (source-URL check, path containment, duplicate content and duplicate pending proposal rejection), automatic pre-apply filesystem snapshots, atomic `.md` writes, and snapshot rollback.

@@ -17,8 +17,9 @@
 
 已实现：
 
-- **快照变更检测（`pipeline/change_detector.py`）**：先折叠空白字符再对标题和正文做SHA-256哈希对比，减少无意义排版改动导致的误报。
-- **本地大模型带出处摘要（`pipeline/summarize_local.py`）**：调用本地OpenAI兼容接口为每个变动页面生成最多3条中文要点，并校验输出中包含原始官方链接（缺失时自动补全）。
+- **快照变更检测（`pipeline/change_detector.py`）**：优先基于英文原文哈希或原文字段（`source_hash`/`original_text`）比对，缺失时退回折叠空白后的标题与正文SHA-256，防止翻译润色与排版微调触发误报。
+- **本地大模型带出处摘要（`pipeline/summarize_local.py`）**：调用本地OpenAI兼容接口为每个变动页面生成最多3条纯文本中文要点（内置`strip_markdown`清洗、默认`max_tokens=1200`、`[:2000]`正文窗口），并校验输出中包含原始官方链接。
+- **受影响问答联动草案生成（`pipeline/qa_proposals.py`）**：按变更页面URL检索本地SQLite问答库中的`source='owner'`条目，输出适配下游人工审核队列的`{qa_id, reason, answer, url}` JSON提案。
 - **手册HTML/PDF渲染（`pipeline/build_handbook_pdf.py`）**：将Markdown目录渲染为带封面与目录的A4 HTML文件，配置Gotenberg（`deploy/docker-compose.yml`）后可直接导出PDF。
 - **公众号封面图生成（`pipeline/generate_cover.py`）**：通过`flock`加锁调用本地ComfyUI Flux生成无文字底图，在`finally`中调用`POST /free`释放显存，再用Pillow叠加中英文标题与标签输出900x383 JPEG。
 - **一键串联入口（`pipeline/run_pipeline.py`）**：将快照diff、离线或LLM审核简报、手册HTML/PDF渲染串成一条命令，输出`manifest.json`（传入`--proposals-dir`时自动写入待审更新提案）。
