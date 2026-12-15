@@ -24,11 +24,10 @@ Implemented today:
 - **WeChat cover generator (`pipeline/generate_cover.py`)**: Requests a text-free background from local ComfyUI Flux (with `flock` locking and `POST /free` VRAM release in a `finally` block), then composites crisp Chinese/English text onto a 900x383 JPEG using Pillow.
 - **End-to-end runner (`pipeline/run_pipeline.py`)**: Runs snapshot diff, offline or LLM review brief generation, and handbook HTML/PDF rendering in one command and writes `manifest.json` (and optionally queues pending Markdown updates via `--proposals-dir`).
 - **Guarded proposal queue & snapshots (`pipeline/proposals.py`)**: Validates source URL grounding, blocks path traversal and duplicate normalized content or duplicate pending proposals, takes a pre-apply snapshot before writing approved `.md` files atomically, and supports `rollback` restoration.
+- **Webhook review notifier (`pipeline/notify_webhook.py`)**: Formats pipeline manifests and review briefs for WeChat bridges or n8n, signs requests optionally with HMAC-SHA256 (`X-Pipeline-Signature`), supports `--dry-run`, and retries transient `429`/5xx/network errors with bounded backoff (also wired into `run_pipeline.py --webhook-url`).
+- **Primary vs mirror consistency check (`pipeline/mirror_check.py`)**: Compares `schema_version` / `alembic_head`, per-table row counts within configured tolerances, and snapshot freshness/replication lag across HTTP endpoints, SQLite files, or JSON manifests, emitting JSON or Markdown reports and exiting non-zero on drift.
 
-Still planned (see [TODO.md](TODO.md)):
-
-- Webhook delivery for owner review notifications (WeChat / n8n).
-- Schema-version consistency checker between primary storage and a read-only mirror.
+All items in [TODO.md](TODO.md) are now implemented.
 
 ## Quick start
 
