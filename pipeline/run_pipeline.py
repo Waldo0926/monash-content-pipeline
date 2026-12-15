@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from pipeline.build_handbook_pdf import convert_via_gotenberg, render_handbook_html
 from pipeline.change_detector import diff_snapshots
+from pipeline.notify_webhook import build_review_payload, post_webhook
 from pipeline.proposals import ProposalError, ProposalStore, slug_for_url
 from pipeline.summarize_local import summarize_change
 
@@ -49,6 +51,8 @@ def run_pipeline(
     llm_model: str = "qwen3:14b",
     gotenberg_url: str = "",
     proposals_dir: Path | None = None,
+    webhook_url: str = "",
+    webhook_secret_env: str = "PIPELINE_WEBHOOK_SECRET",
 ) -> dict[str, Any]:
     prev_pages = json.loads(prev_snapshot.read_text(encoding="utf-8"))
     curr_pages = json.loads(curr_snapshot.read_text(encoding="utf-8"))
@@ -119,6 +123,11 @@ def run_pipeline(
         },
         "proposals": queued_summary,
     }
+    if webhook_url:
+        payload = build_review_payload(manifest, brief_markdown=brief_path.read_text(encoding="utf-8"))
+        secret = os.environ.get(webhook_secret_env, "") if webhook_secret_env else ""
+        manifest["webhook"] = post_webhook(webhook_url, payload, secret=secret)
+
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
@@ -137,6 +146,12 @@ def main() -> None:
     parser.add_argument("--llm-model", default="qwen3:14b")
     parser.add_argument("--gotenberg-url", default="", help="Optional Gotenberg URL to convert HTML to PDF")
     parser.add_argument("--proposals-dir", type=Path, help="Optional state directory to queue pending review proposals")
+    parser.add_argument("--webhook-url", default="", help="Optional webhook URL to notify the review queue")
+    parser.add_argument(
+        "--webhook-secret-env",
+        default="PIPELINE_WEBHOOK_SECRET",
+        help="Env var holding optional HMAC-SHA256 webhook secret",
+    )
     args = parser.parse_args()
 
     manifest = run_pipeline(
@@ -149,6 +164,8 @@ def main() -> None:
         llm_model=args.llm_model,
         gotenberg_url=args.gotenberg_url,
         proposals_dir=args.proposals_dir,
+        webhook_url=args.webhook_url,
+        webhook_secret_env=args.webhook_secret_env,
     )
     print(json.dumps(manifest["summary"], ensure_ascii=False))
 

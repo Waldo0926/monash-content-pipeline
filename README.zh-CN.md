@@ -24,11 +24,10 @@
 - **公众号封面图生成（`pipeline/generate_cover.py`）**：通过`flock`加锁调用本地ComfyUI Flux生成无文字底图，在`finally`中调用`POST /free`释放显存，再用Pillow叠加中英文标题与标签输出900x383 JPEG。
 - **一键串联入口（`pipeline/run_pipeline.py`）**：将快照diff、离线或LLM审核简报、手册HTML/PDF渲染串成一条命令，输出`manifest.json`（传入`--proposals-dir`时自动写入待审更新提案）。
 - **人工审核提案与快照回滚（`pipeline/proposals.py`）**：写前校验来源链接与目标路径边界并拦截重复内容/重复提案；确认`approve`前先创建快照再原子写入`.md`文件，支持随时`rollback`恢复。
+- **审核队列Webhook推送（`pipeline/notify_webhook.py`）**：将`manifest.json`与变更摘要封装为微信桥接或n8n可消费的JSON消息，支持可选`X-Pipeline-Signature`（HMAC-SHA256）签名、`--dry-run`以及针对`429`/5xx/超时的有限次指数退避重试（亦可通过`run_pipeline.py --webhook-url`触发）。
+- **主库与只读镜像一致性巡检（`pipeline/mirror_check.py`）**：跨HTTP端点、SQLite文件或JSON清单核对`schema_version`/`alembic_head`、分表行数容差及同步延迟SLA，支持输出JSON或Markdown报告并在发现漂移时返回非零退出码。
 
-待完成（见[TODO.zh-CN.md](TODO.zh-CN.md)）：
-
-- 接入Webhook推送变更简报到人工审核队列（微信/n8n）。
-- 增加主库与只读镜像之间的schema版本一致性校验。
+[TODO.zh-CN.md](TODO.zh-CN.md)中的全部规划条目现已落地。
 
 ## 快速开始
 

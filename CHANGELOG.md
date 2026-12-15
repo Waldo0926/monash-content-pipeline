@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-16
+
+- Added `pipeline/notify_webhook.py` (`build_review_payload`, `post_webhook`, `sign_payload`) with optional `X-Pipeline-Signature` HMAC-SHA256 signing, `--dry-run`, bounded retry backoff, and `--webhook-url` integration in `pipeline/run_pipeline.py`.
+- Added `pipeline/mirror_check.py` (`load_store_manifest`, `compare_store_manifests`, `format_markdown_report`) to verify schema version equality, table row-count tolerances, and replication lag/age SLAs across JSON manifests, SQLite databases, and HTTP endpoints.
+- Added `tests/test_fault_and_ops.py` covering webhook retries/signatures, mirror drift detection, and LLM/Gotenberg fault injection, and updated `TODO.md`, `TODO.zh-CN.md`, `README.md`, `README.zh-CN.md`, and `.github/workflows/ci.yml`.
+- 新增`pipeline/notify_webhook.py`（支持HMAC-SHA256签名、`--dry-run`、429/5xx/超时退避重试，并接入`run_pipeline.py --webhook-url`）、`pipeline/mirror_check.py`（主从schema版本、行数容差与同步延迟巡检）以及`tests/test_fault_and_ops.py`故障注入与运维单测。
+
 ## 2026-12-15
 
 - Updated `pipeline/change_detector.py` (`content_digest`) to prefer `source_hash` / `original_text` over translated body text so upstream translation reruns do not trigger false alerts.
